@@ -6,7 +6,7 @@
 <title>مختبري - إدارة المختبر</title>
 <style>
 /* ===== الألوان والخطوط: ألوان فاتحة مريحة للعين وخط كبير ===== */
-:root{--bg:#f3f8f6;--card:#fff;--main:#2a9d8f;--dark:#1d6f65;line:#d5e5e0;--bad:#d1495b;--ok:#2e8b57;--txt:#1f3b37}
+:root{--bg:#f3f8f6;--card:#fff;--main:#2a9d8f;--dark:#1d6f65;--line:#d5e5e0;--bad:#d1495b;--ok:#2e8b57;--txt:#1f3b37}
 *{box-sizing:border-box}
 body{margin:0;font-family:Tahoma,Arial,sans-serif;font-size:19px;background:var(--bg);color:var(--txt)}
 header{background:var(--main);color:#fff;padding:14px 16px;font-size:24px;font-weight:bold}
@@ -43,9 +43,9 @@ th{background:#e8f4f0}
 <div id="report"></div>
 
 <script>
-/* ============ 1) البيانات: تنحفظ داخل المتصفح فقط (localStorage) ============ */
-var KEY = 'mukhtabari_v1';
-var db;
+/* ============ 1) البيانات: تنحفظ اونلاين بـ Firebase Firestore (بعد تسجيل الدخول) ============ */
+var db={patients:[],tests:[],visits:[]};
+var cloud=null, user=null, authReady=false, dataReady=false, msg='';
 
 /* بيانات وهمية للتجربة. مدى الطبيعي: sex = any/M/F  والعمر بالسنين */
 function demo(){
@@ -68,11 +68,24 @@ function demo(){
   };
 }
 function today(){return new Date().toISOString().slice(0,10);}
-function load(){
-  try{db=JSON.parse(localStorage.getItem(KEY));}catch(e){db=null;}
-  if(!db){db=demo();save();}
+function save(){ if(cloud&&user) cloud.sync(db); }
+/* تسجيل الدخول */
+function vLogin(){
+  if(!authReady) return '<div class="card"><h2>جاري التحميل...</h2></div>';
+  return '<div class="card"><h2>تسجيل الدخول</h2>'+
+   (msg?'<p class="hi">'+esc(msg)+'</p>':'')+
+   '<label>اسم المستخدم</label><input id="em" type="text" autocomplete="username" autocapitalize="none" dir="ltr">'+
+   '<label>كلمة السر (6 احرف على الاقل)</label><input id="pw" type="password" autocomplete="current-password" dir="ltr">'+
+   '<button class="btn" onclick="doLogin()">دخول</button>'+
+   '<p class="small">بيانات المختبر تنحفظ اونلاين وتظهر على كل اجهزتك بعد الدخول.</p></div>';
 }
-function save(){localStorage.setItem(KEY,JSON.stringify(db));}
+var FAKE='@lab-app.example.com';
+function toMail(n){n=String(n||'').trim().toLowerCase();if(!n)return '';if(!/^[a-z0-9._-]+$/.test(n)){var h='';unescape(encodeURIComponent(n)).split('').forEach(function(c){h+=('0'+c.charCodeAt(0).toString(16)).slice(-2);});n='u-'+h;}return n+FAKE;}
+function uname(m){return String(m||'').replace(FAKE,'');}
+function doLogin(){msg='';cloud.login(toMail($('em').value),$('pw').value);}
+function doSignup(){msg='';cloud.signup(toMail($('em').value),$('pw').value);}
+function authMsg(m){msg=m;render();}
+function doLogout(){cloud.logout();}
 function uid(){return 'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function $(id){return document.getElementById(id);}
@@ -106,9 +119,11 @@ var tab='visits', ctx={};
 var tabs=[['visits','🧾 الزيارات'],['patients','👤 المرضى'],['tests','🔬 الفحوصات'],['backup','💾 نسخ احتياطي']];
 function go(t,c){tab=t;ctx=c||{};render();window.scrollTo(0,0);}
 function render(){
+  if(!user){$('nav').innerHTML='';$('app').innerHTML=vLogin();return;}
+  if(!dataReady){$('nav').innerHTML='';$('app').innerHTML='<div class="card"><h2>جاري تحميل البيانات...</h2></div>';return;}
   $('nav').innerHTML=tabs.map(function(t){return '<button class="'+(t[0]===tab?'on':'')+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>';}).join('');
   var v={visits:vVisits,patients:vPatients,tests:vTests,backup:vBackup,visit:vVisit,editPatient:vEditPatient,editTest:vEditTest}[tab];
-  $('app').innerHTML=v();
+  try{$('app').innerHTML=v();}catch(e){tab='visits';ctx={};$('app').innerHTML=vVisits();}
 }
 
 /* ============ 4) المرضى ============ */
@@ -173,6 +188,198 @@ function vVisit(){
    '<label>التاريخ</label><input type="date" value="'+esc(v.date)+'" onchange="byId(db.visits,ctx.id).date=this.value;save()">'+
    '<label>اضافة فحص</label><div class="row"><select id="addT">'+opts+'</select><button class="btn" onclick="addItem()">+ اضافة</button></div>'+
    '<div style="overflow-x:auto"><table><tr><th>الفحص</th><th>النتيجة</th><th>الوحدة</th><th>الطبيعي</th><th>الحالة</th><th></th></tr>'+rows+'</table></div>'+
+   '<label>ملاحظات</label><textarea rows="2" onchange="byId(db.visits,ctx.id).note=this.value;save()">'+esc(v.note)+'</textarea>'+
+   '<button class="btn" onclick="printReport()">🖨️ طباعة / PDF</button><button class="btn g" onclick="go(\'visits\')">رجوع</button>'+
+   '<button class="btn r" onclick="delVisit()">حذف الزيارة</button></div>';
+}
+function addItem(){
+  var v=byId(db.visits,ctx.id), id=$('addT').value; if(!id)return;
+  if(v.items.some(function(i){return i.testId===id;}))return;
+  v.items.push({testId:id,value:''});save();render();
+}
+function rmItem(i){byId(db.visits,ctx.id).items.splice(i,1);save();render();}
+function setVal(i,val){ // نحدّث الحالة مباشرة بدون اعادة رسم حتى ما يضيع المؤشر
+  var v=byId(db.visits,ctx.id), p=byId(db.patients,v.patientId), it=v.items[i];
+  it.value=val;save();
+  $('fl'+i).innerHTML=flagHtml(flag(val,findRange(byId(db.tests,it.testId),p)));
+}
+function delVisit(){
+  if(!confirm('حذف الزيارة؟'))return;
+  db.visits=db.visits.filter(function(v){return v.id!==ctx.id;});save();go('visits');
+}
+/* التقرير: نبنيه بصفحة مخفية، وزر الطباعة يفتح نافذة الطباعة (ومنها «حفظ PDF») */
+function buildReport(){
+  var v=byId(db.visits,ctx.id), p=byId(db.patients,v.patientId);
+  var rows=v.items.map(function(it){
+    var t=byId(db.tests,it.testId); if(!t)return '';
+    var rg=findRange(t,p), f=flag(it.value,rg);
+    return '<tr><td>'+esc(t.name)+'</td><td'+(f==='H'||f==='L'?' style="font-weight:bold"':'')+'>'+esc(it.value)+' '+(f==='H'?'▲':f==='L'?'▼':'')+'</td><td>'+esc(t.unit)+'</td><td>'+rangeText(rg)+'</td></tr>';
+  }).join('');
+  return '<h1 style="text-align:center;margin:0">مختبر ................</h1><p style="text-align:center;margin:4px">تقرير نتائج التحاليل</p><hr>'+
+   '<p><b>الاسم:</b> '+esc(p.name)+' &nbsp; <b>الجنس:</b> '+(p.sex==='M'?'ذكر':'انثى')+' &nbsp; <b>العمر:</b> '+p.age+' &nbsp; <b>التاريخ:</b> '+esc(v.date)+'</p>'+
+   '<table><tr><th>الفحص</th><th>النتيجة</th><th>الوحدة</th><th>المدى الطبيعي</th></tr>'+rows+'</table>'+
+   (v.note?'<p><b>ملاحظات:</b> '+esc(v.note)+'</p>':'')+'<p style="margin-top:40px">التوقيع: ................</p>';
+}
+function printReport(){$('report').innerHTML=buildReport();window.print();}
+
+/* ============ 6) كتالوج الفحوصات (غير محدود) ============ */
+function vTests(){
+  return '<div class="card"><h2>الفحوصات ('+db.tests.length+')</h2><button class="btn" onclick="go(\'editTest\',{})">+ فحص جديد</button>'+
+   db.tests.map(function(t){return '<div class="item"><div><b>'+esc(t.name)+'</b><div class="small">'+esc(t.unit)+' - '+t.ranges.length+' مدى</div></div>'+
+   '<button class="btn g" onclick="go(\'editTest\',{id:\''+t.id+'\'})">تعديل</button></div>';}).join('')+'</div>';
+}
+function vEditTest(){
+  var t=ctx.id?byId(db.tests,ctx.id):{name:'',unit:'',ranges:[{sex:'any',min:0,max:120,low:0,high:0}]};
+  if(!ctx.draft)ctx.draft=JSON.parse(JSON.stringify(t));
+  var d=ctx.draft;
+  return '<div class="card"><h2>'+(ctx.id?'تعديل فحص':'فحص جديد')+'</h2>'+
+   '<label>اسم الفحص</label><input value="'+esc(d.name)+'" oninput="ctx.draft.name=this.value">'+
+   '<label>الوحدة</label><input value="'+esc(d.unit)+'" oninput="ctx.draft.unit=this.value">'+
+   '<h2>المدى الطبيعي (حسب الجنس والعمر)</h2>'+
+   d.ranges.map(function(r,i){return '<div class="rng"><div class="row">'+
+    '<div><label>الجنس</label><select onchange="ctx.draft.ranges['+i+'].sex=this.value"><option value="any"'+(r.sex==='any'?' selected':'')+'>الكل</option><option value="M"'+(r.sex==='M'?' selected':'')+'>ذكر</option><option value="F"'+(r.sex==='F'?' selected':'')+'>انثى</option></select></div>'+
+    '<div><label>من عمر</label><input type="number" value="'+r.min+'" oninput="ctx.draft.ranges['+i+'].min=parseFloat(this.value)||0"></div>'+
+    '<div><label>الى عمر</label><input type="number" value="'+r.max+'" oninput="ctx.draft.ranges['+i+'].max=parseFloat(this.value)||0"></div>'+
+    '<div><label>الحد الادنى</label><input type="number" step="any" value="'+r.low+'" oninput="ctx.draft.ranges['+i+'].low=parseFloat(this.value)||0"></div>'+
+    '<div><label>الحد الاعلى</label><input type="number" step="any" value="'+r.high+'" oninput="ctx.draft.ranges['+i+'].high=parseFloat(this.value)||0"></div></div>'+
+    '<button class="btn r" onclick="ctx.draft.ranges.splice('+i+',1);render()">حذف المدى</button></div>';}).join('')+
+   '<button class="btn g" onclick="ctx.draft.ranges.push({sex:\'any\',min:0,max:120,low:0,high:0});render()">+ مدى جديد</button><br>'+
+   '<button class="btn" onclick="saveTest()">حفظ</button><button class="btn g" onclick="go(\'tests\')">رجوع</button>'+
+   (ctx.id?'<button class="btn r" onclick="delTest()">حذف الفحص</button>':'')+'</div>';
+}
+function saveTest(){
+  var d=ctx.draft; if(!d.name.trim()){alert('اكتب اسم الفحص');return;}
+  if(ctx.id){var t=byId(db.tests,ctx.id);t.name=d.name;t.unit=d.unit;t.ranges=d.ranges;}
+  else{d.id=uid();db.tests.push(d);}
+  save();go('tests');
+}
+function delTest(){
+  if(!confirm('حذف الفحص؟'))return;
+  db.tests=db.tests.filter(function(t){return t.id!==ctx.id;});save();go('tests');
+}
+
+/* ============ 7) نسخ احتياطي: تصدير واستيراد ملف JSON ============ */
+function vBackup(){
+  return '<div class="card"><h2>نسخ احتياطي</h2>'+
+   '<p>البيانات محفوظة اونلاين بحسابك ('+esc(uname(user.email))+') وتظهر على كل اجهزتك. ويمكنك تاخذ نسخة احتياطية اضافية.</p>'+
+   '<button class="btn g" onclick="doLogout()">تسجيل الخروج</button><hr>'+
+   '<button class="btn" onclick="exportData()">⬇️ تصدير نسخة</button>'+
+   '<label>استيراد نسخة (يستبدل البيانات الحالية)</label><input type="file" accept=".json" onchange="importData(this.files[0])">'+
+   '<hr><button class="btn r" onclick="resetDemo()">اعادة البيانات التجريبية</button></div>';
+}
+function exportData(){
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));
+  a.download='lab-backup-'+today()+'.json';a.click();
+}
+function importData(f){
+  if(!f)return; var r=new FileReader();
+  r.onload=function(){
+    try{var d=JSON.parse(r.result);
+      if(!d.patients||!d.tests||!d.visits)throw 0;
+      db.patients=d.patients;db.tests=d.tests;db.visits=d.visits;save();alert('تم الاستيراد');go('visits');
+    }catch(e){alert('الملف غير صحيح');}
+  };r.readAsText(f);
+}
+function resetDemo(){if(confirm('تمسح كل شي وترجع للتجريبي؟')){db.patients=[];db.tests=[];db.visits=[];var d=demo();db.patients=d.patients;db.tests=d.tests;db.visits=d.visits;save();go('visits');}}
+
+render();
+/* يستدعيها كود Firebase عند تغيّر البيانات */
+function onCloudData(){
+  var a=document.activeElement;
+  if(a&&$('app').contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  render();
+}
+</script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyD5eYwdBNbC6blYaadMoDRtfG29E3RR5go",
+  authDomain: "lab-app-6af65.firebaseapp.com",
+  projectId: "lab-app-6af65",
+  storageBucket: "lab-app-6af65.firebasestorage.app",
+  messagingSenderId: "243042782266",
+  appId: "1:243042782266:web:cc4903b6e8eabe44e1f903"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const fs = getFirestore(app);
+const COLS = ['patients','tests','visits'];
+let remote = {patients:{},tests:{},visits:{}}, loaded = {}, unsubs = [], warned = false;
+
+function stable(o){
+  if(Array.isArray(o)) return '['+o.map(stable).join(',')+']';
+  if(o&&typeof o==='object') return '{'+Object.keys(o).sort().map(k=>JSON.stringify(k)+':'+stable(o[k])).join(',')+'}';
+  return JSON.stringify(o);
+}
+function fail(e){
+  console.error(e);
+  if(!warned){warned=true;alert('تعذر الحفظ على الانترنت: '+(e&&e.code||e));}
+}
+function sync(data){
+  COLS.forEach(c=>{
+    const ids={};
+    data[c].forEach(item=>{
+      ids[item.id]=1;
+      const str=stable(item);
+      if(remote[c][item.id]!==str){
+        remote[c][item.id]=str;
+        setDoc(doc(fs,c,item.id),JSON.parse(JSON.stringify(item))).catch(fail);
+      }
+    });
+    Object.keys(remote[c]).forEach(id=>{
+      if(!ids[id]){delete remote[c][id];deleteDoc(doc(fs,c,id)).catch(fail);}
+    });
+  });
+}
+function start(){
+  stop();
+  COLS.forEach(c=>{
+    unsubs.push(onSnapshot(collection(fs,c),snap=>{
+      if(snap.metadata.hasPendingWrites) return;
+      db[c]=snap.docs.map(d=>d.data());
+      remote[c]={};
+      db[c].forEach(it=>{remote[c][it.id]=stable(it);});
+      if(!snap.metadata.fromCache) loaded[c]=(snap.size===0?'empty':'full'); else if(!loaded[c]&&snap.size>0) loaded[c]=false;
+      const server=COLS.every(k=>loaded[k]==='empty'||loaded[k]==='full');
+      if(server && COLS.every(k=>loaded[k]==='empty') && !window.__seeded){
+        window.__seeded=true;
+        const d=demo(); db.patients=d.patients; db.tests=d.tests; db.visits=d.visits; sync(db);
+      }
+      if(COLS.every(k=>loaded[k]!==undefined)) dataReady=true;
+      onCloudData();
+    },fail));
+  });
+}
+function stop(){unsubs.forEach(u=>u());unsubs=[];loaded={};remote={patients:{},tests:{},visits:{}};dataReady=false;window.__seeded=false;db.patients=[];db.tests=[];db.visits=[];}
+const ERR={
+  'auth/invalid-credential':'اسم المستخدم او كلمة السر غلط',
+  'auth/invalid-email':'اسم المستخدم غير صحيح',
+  'auth/email-already-in-use':'اسم المستخدم موجود',
+  'auth/weak-password':'كلمة السر ضعيفة (6 احرف على الاقل)',
+  'auth/missing-password':'اكتب كلمة السر',
+  'auth/operation-not-allowed':'تسجيل الايميل/الباسورد غير مفعّل بـ Firebase',
+  'auth/network-request-failed':'ما اكو انترنت'
+};
+function errText(e){return ERR[e.code]||('خطأ: '+(e.code||e.message));}
+window.cloud={
+  sync,
+  login:(e,p)=>signInWithEmailAndPassword(auth,e,p).catch(x=>authMsg(errText(x))),
+  signup:(e,p)=>createUserWithEmailAndPassword(auth,e,p).catch(x=>authMsg(errText(x))),
+  logout:()=>signOut(auth)
+};
+cloud=window.cloud;
+onAuthStateChanged(auth,u=>{
+  authReady=true; user=u;
+  if(u) start(); else stop();
+  render();
+});
+</script>
+</body>
+</html><table><tr><th>الفحص</th><th>النتيجة</th><th>الوحدة</th><th>الطبيعي</th><th>الحالة</th><th></th></tr>'+rows+'</table></div>'+
    '<label>ملاحظات</label><textarea rows="2" onchange="byId(db.visits,ctx.id).note=this.value;save()">'+esc(v.note)+'</textarea>'+
    '<button class="btn" onclick="printReport()">🖨️ طباعة / PDF</button><button class="btn g" onclick="go(\'visits\')">رجوع</button>'+
    '<button class="btn r" onclick="delVisit()">حذف الزيارة</button></div>';
